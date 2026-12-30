@@ -1,0 +1,21 @@
+diff --git a/payloads/libpayload/arch/arm64/head.S b/payloads/libpayload/arch/arm64/head.S
+index 0ebadeae..846c3497 100644
+--- a/payloads/libpayload/arch/arm64/head.S
++++ b/payloads/libpayload/arch/arm64/head.S
+@@ -36,6 +36,16 @@ ENTRY(_entry)
+ 	/* Initialize SCTLR to intended state (icache and stack-alignment on) */
+ 	ldr w1, =(SCTLR_RES1 | SCTLR_I | SCTLR_SA)
+ 	msr sctlr_el2, x1
++	isb
++
++	/*
++	 * Chainloaded from another payload: the MMU and caches were on until
++	 * now. Drop the lines it left behind, or what is written uncached
++	 * below reads back stale once mmu_enable() turns the caches on.
++	 */
++	mov x19, x0
++	bl dcache_clean_invalidate_all
++	mov x0, x19
+ 
+ 	/* Save off the location of the coreboot tables */
+ 	ldr x1, 1f

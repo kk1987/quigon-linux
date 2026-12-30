@@ -1,0 +1,15 @@
+[Unit]
+Description=quigon: no EC reset when the SoC is slow to signal sleep (from the quigon port)
+DefaultDependencies=no
+After=sys-kernel-debug.mount
+Wants=sys-kernel-debug.mount
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# 65535 = no timeout
+ExecStart=-/bin/sh -c 'echo 65535 > /sys/kernel/debug/cros_ec/suspend_timeout_ms'
+
+[Install]
+WantedBy=sysinit.target

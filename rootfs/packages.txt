@@ -1,0 +1,11 @@
+base base-devel archlinuxarm-keyring omarchy-keyring yay pacman-contrib
+linux-firmware-mediatek linux-firmware-realtek wireless-regdb mkinitcpio
+btrfs-progs e2fsprogs dosfstools cryptsetup snapper snap-pac zram-generator
+vboot-utils uboot-tools dtc lz4
+tlp networkmanager openssh bluez-utils iw usbutils pciutils
+alsa-utils alsa-ucm-conf pipewire-pulse
+plasma-meta plasma-login-manager konsole dolphin kwalletmanager kate ark gwenview okular filelight
+firefox mpv kamoso gst-plugins-base libva-utils mesa mesa-utils keyd
+fcitx5 fcitx5-configtool fcitx5-gtk fcitx5-qt fcitx5-rime
+noto-fonts noto-fonts-cjk noto-fonts-emoji adobe-source-han-sans-cn-fonts adobe-source-han-serif-cn-fonts terminus-font ttf-hack
+bash-completion man-db man-pages git github-cli vim nano htop btop tmux jq fd rsync zip tree

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Battery charge before and after each sleep, for the drain: journalctl -t quigon-sleep
+b=$(echo /sys/class/power_supply/sbs-*)
+logger -t quigon-sleep "$1 $2: $(($(cat $b/charge_now) / 1000)) mAh, $(($(cat $b/voltage_now) / 1000)) mV, $(cat $b/status)"

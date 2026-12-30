@@ -1,0 +1,17 @@
+#!/usr/bin/python3 -I
+# System sleep tries to power off the video decoder's and encoder's domains (vde0, ven0). It closes their bus
+# protection, a later step times out, and the kernel gives up without opening it again: the domain stays on (genpd counts
+# it as "rejected") but the decoder cannot reach memory, and the first decode hangs. Open it again. Does nothing when it
+# is open. A kernel that restores it itself makes this unnecessary, see docs/sleep.md.
+import mmap, os, sys
+INFRA, STA, CLR, SPM = 0x10001000, 0xC10, 0xC18, 0x1C001000
+BITS = {"vde0": (1 << 20, 0xE38), "ven0": (1 << 12, 0xE40)}      # protection bit, the domain's control register
+f = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+reg = lambda a, p: memoryview(mmap.mmap(f, 0x1000, prot=p, offset=a)).cast("I")
+infra, spm = reg(INFRA, mmap.PROT_READ | mmap.PROT_WRITE), reg(SPM, mmap.PROT_READ)
+todo = [(n, b) for n, (b, ctl) in BITS.items() if infra[STA // 4] & b and spm[ctl // 4] & 0xD == 0xD]     # only when powered
+for n, b in todo: infra[CLR // 4] = b
+if todo:
+    left = infra[STA // 4] & sum(b for _, b in todo)
+    print("opened:", *[n for n, _ in todo], "" if not left else f"FAILED, still {left:08x}")
+    sys.exit(bool(left))

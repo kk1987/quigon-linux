@@ -1,0 +1,15 @@
+# keyd replaces the built-in keyboard: keep ignoring the touchpad while typing (from Permux)
+[keyd virtual keyboard]
+MatchUdevType=keyboard
+MatchName=keyd virtual keyboard
+AttrKeyboardIntegration=internal
+
+# FocalTech touchpad: reported pressure starts at 25 and a light finger stays
+# below libinput's default threshold (30), so the second finger of a scroll was
+# accepted late and the cursor moved first
+[quigon FocalTech touchpad]
+MatchUdevType=touchpad
+MatchBus=i2c
+MatchVendor=0x2808
+MatchProduct=0x0201
+AttrPressureRange=6:4

@@ -1,0 +1,8 @@
+#!/bin/sh
+# quigon: take the drivers that do not survive a power loss off their hardware around a hibernation (see
+# /usr/local/libexec/quigon/hibernate-detach). SYSTEMD_SLEEP_ACTION tells the two halves of suspend-then-hibernate
+# apart: the suspend half must leave Wi-Fi and USB alone.
+[ "${SYSTEMD_SLEEP_ACTION:-$2}" = hibernate ] || exit 0
+case $1 in pre) a=unload ;; post) a=load ;; *) exit 0 ;; esac
+/usr/local/libexec/quigon/hibernate-detach $a 2>&1 | logger -t quigon-hibernate
+exit 0

@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * This machine (quigon rev3, SKU 0x3000c) has the FocalTech touchpad at 0x38, not the Elan at 0x15 of the quigon
+ * port's machine. Obiwan boards come with Elan, Goodix (0x2c) or Focal parts; ChromeOS's kernel probes for them.
+ * Node from ChromeOS's mt8189-skywalker-obiwan.dts (trackpad_focal),
+ * Copyright (C) 2025 Google Inc.
+ */
+#include "mt8189-quigon-all.dts"
+
+&i2c7 {
+	/delete-node/ trackpad@15;
+
+	trackpad@38 {
+		compatible = "hid-over-i2c";
+		reg = <0x38>;
+		interrupts-extended = <&pio 125 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&trackpad_pins>;
+		wakeup-source;
+		post-power-on-delay-ms = <40>;
+		hid-descr-addr = <0x0020>;
+		vdd-supply = <&pp3300_s3>;
+		vddl-supply = <&pp1800_trackpad>;
+	};
+};
+
+/*
+ * System suspend powers VDE0 and VEN0 off after the display has stopped the SMI common. Their bus protection is only
+ * acknowledged while the SMI common's clock runs, so the power-off timed out half way, left the decoder cut off from
+ * memory and the next decode hung. As a subsys clock ("-" in the name) the domain holds it until the protection is set.
+ */
+&{/soc/syscon@1c001000/power-controller/power-domain@MT8189_POWER_DOMAIN_MM_INFRA/power-domain@MT8189_POWER_DOMAIN_VDE0} {
+	clocks = <&topckgen CLK_TOP_VDEC_SEL>, <&vdec_core_clk CLK_VDEC_CORE_LARB_CKEN>, <&mminfra CLK_MMINFRA_SMI>;
+	clock-names = "vdec", "vdec-0", "vdec-1";
+};
+
+&{/soc/syscon@1c001000/power-controller/power-domain@MT8189_POWER_DOMAIN_MM_INFRA/power-domain@MT8189_POWER_DOMAIN_VEN0} {
+	clocks = <&topckgen CLK_TOP_VENC_SEL>, <&venc_gcon_clk CLK_VEN1_CKE0_LARB>, <&mminfra CLK_MMINFRA_SMI>;
+	clock-names = "venc", "venc-0", "venc-1";
+};
+
+/*
+ * With the charger in, or after a hibernation, this controller's wake signal to the SPM stays on while the system is
+ * suspended. The SoC then wakes every 2 ms with no interrupt for the kernel, and long sleeps end in a hang. No USB wake
+ * from this port (USB-C port 0); the others keep theirs.
+ */
+&xhci0 {
+	/delete-property/ wakeup-source;
+	/delete-property/ mediatek,syscon-wakeup;
+};

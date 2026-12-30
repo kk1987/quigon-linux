@@ -1,0 +1,98 @@
+diff --git a/src/vboot/main.c b/src/vboot/main.c
+index 185b0df..0f11e68 100644
+--- a/src/vboot/main.c
++++ b/src/vboot/main.c
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include <libpayload.h>
++#include <lp_vboot.h>
+ #include <vb2_api.h>
+ 
+ #include "arch/post_code.h"
+@@ -25,7 +26,55 @@
+ #include "base/timestamp.h"
+ #include "debug/firmware_shell/common.h"
+ #include "drivers/input/input.h"
++#include "drivers/power/power.h"
++#include "drivers/storage/blockdev.h"
++#include "drivers/video/display.h"
++#include "image/symbols.h"
++#include "vboot/boot.h"
++#include "vboot/load_kernel.h"
+ #include "vboot/stages.h"
++#include "vboot/util/flag.h"
++
++/*
++ * quigon-linux: an alternate bootloader (RW_LEGACY) for the ChromeOS firmware's
++ * own menu. The firmware's depthcharge has already run vboot, the developer
++ * screen and the EC sync; this one only loads KERN-C from the internal disk
++ * (GptNextKernelEntry() in our vboot returns nothing else) and starts it.
++ */
++static void boot_linux(void)
++{
++	static char vboot_cmdline[2 * KiB];
++	struct vb2_context *ctx = vboot_get_context();
++	struct vb2_kernel_params kparams = {
++		.kernel_buffer = _kernel_start,
++		.kernel_buffer_size = _kernel_end - _kernel_start,
++		.vboot_cmdline_buffer = vboot_cmdline,
++		.vboot_cmdline_size = sizeof(vboot_cmdline),
++	};
++
++	printf("quigon-linux: boot mode %d, flags %#llx\n", ctx->boot_mode,
++	       (unsigned long long)ctx->flags);
++	if (!vboot_in_developer()) {
++		printf("quigon-linux: not in developer mode\n");
++		return;
++	}
++
++	/*
++	 * The firmware leaves the display engine running for us, reading its
++	 * framebuffer. Take it over, so that the cleanup at the handoff stops
++	 * it like on a normal boot: Linux hangs on the IOMMU faults otherwise.
++	 */
++	if (display_init_required() && display_init())
++		printf("quigon-linux: cannot take over the display\n");
++
++	vb2_error_t rv = vboot_load_kernel(ctx, BLOCKDEV_FIXED, &kparams);
++	if (rv != VB2_SUCCESS) {
++		printf("quigon-linux: no kernel in KERN-C: %#x\n", rv);
++		return;
++	}
++	vboot_boot_kernel(&kparams);
++	printf("quigon-linux: the kernel did not start\n");
++}
+ 
+ int main(void)
+ {
+@@ -49,25 +98,11 @@ int main(void)
+ 	if (run_init_funcs())
+ 		halt();
+ 
+-	timestamp_add_now(TS_RO_VB_INIT);
+-
+-	// Wipe memory and enable USB if necessary (dev/rec mode). This *must*
+-	// happen before vboot init funcs to satisfy assumptions in AOA driver.
+-	vboot_check_wipe_memory();
+-	vboot_check_enable_usb();
++	boot_linux();
+ 
+-	if (CONFIG(FIRMWARE_SHELL_ENTER_IMMEDIATELY))
+-		dc_dev_enter_firmware_shell();
+-
+-	// Run any late initialization functions before vboot takes control.
+-	if (run_late_init_funcs())
+-		halt();
+-
+-	timestamp_add_now(TS_VB_SELECT_AND_LOAD_KERNEL);
+-
+-	// Select a kernel and boot it.
+-	if (vboot_select_and_boot_kernel())
+-		halt();
++	// Back to the firmware's menu, where Ctrl+D starts ChromeOS.
++	mdelay(3000);
++	reboot();
+ 
+ 	// We should never get here.
+ 	printf("Got to the end!\n");

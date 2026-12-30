@@ -1,0 +1,14 @@
+#!/bin/bash
+# speaker-dsp mild|tv|night|off  - switch the running speaker DSP live (until the node is recreated)
+set -eu
+node=alsa_output.platform-sound.HiFi__Speaker__sink
+id=$(pw-dump | jq -r --arg n "$node" '.[]|select(.info.props["node.name"]==$n)|.id' | head -1)
+[ -n "$id" ] || { echo "speaker node not found" >&2; exit 1; }
+set_params() { pw-cli set-param "$id" Props "{ params = [ $1 ] }" >/dev/null; }
+case "${1:-}" in
+  mild) set_params '"hp1L:Freq" 100 "hp2L:Freq" 100 "mudL:Gain" -2 "presL:Gain" 3 "hp1R:Freq" 100 "hp2R:Freq" 100 "mudR:Gain" -2 "presR:Gain" 3 "comp:Bypass" 1 "lim:Input gain (G)" 2.5119 "lim:Bypass" 0' ;;
+  tv) set_params '"hp1L:Freq" 110 "hp2L:Freq" 110 "mudL:Gain" -2 "presL:Gain" 4 "hp1R:Freq" 110 "hp2R:Freq" 110 "mudR:Gain" -2 "presR:Gain" 4 "comp:Bypass" 1 "lim:Input gain (G)" 4.4668 "lim:Bypass" 0' ;;
+  night) set_params '"hp1L:Freq" 120 "hp2L:Freq" 120 "mudL:Gain" -2 "presL:Gain" 4 "hp1R:Freq" 120 "hp2R:Freq" 120 "mudR:Gain" -2 "presR:Gain" 4 "comp:Bypass" 0 "lim:Input gain (G)" 1 "lim:Bypass" 0' ;;
+  off) set_params '"hp1L:Freq" 10 "hp2L:Freq" 10 "hp1R:Freq" 10 "hp2R:Freq" 10 "mudL:Gain" 0 "presL:Gain" 0 "mudR:Gain" 0 "presR:Gain" 0 "comp:Bypass" 1 "lim:Bypass" 1' ;;
+  *) echo "usage: speaker-dsp mild|tv|night|off" >&2; exit 2 ;;
+esac

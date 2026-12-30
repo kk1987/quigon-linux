@@ -1,0 +1,135 @@
+--- a/src/context.c
++++ b/src/context.c
+@@ -883,13 +883,13 @@
+ 	struct v4l2r_driver *drv = v4l2r_driver(va_ctx);
+ 	struct v4l2r_context *ctx;
+ 	enum v4l2_buf_type type;
+-	unsigned int iter = 0;
+-	struct v4l2r_surface *surface;
+ 
+ 	ctx = V4L2R_CONTEXT_GET(drv, context_id);
+ 	if (!ctx)
+ 		return VA_STATUS_ERROR_INVALID_CONTEXT;
+ 
++	v4l2r_context_drain(ctx);
++
+ 	if (ctx->video_fd >= 0 && ctx->streaming) {
+ 		type = ctx->output_format.type;
+ 		ioctl(ctx->video_fd, VIDIOC_STREAMOFF, &type);
+@@ -906,16 +906,6 @@
+ 	for (unsigned int i = 0; i < ctx->nb_captures; i++)
+ 		capture_buffer_cleanup(ctx, &ctx->captures[i]);
+ 
+-	/* Detach surfaces that were attached but never bound. */
+-	pthread_mutex_lock(&drv->mutex);
+-	while ((surface = v4l2r_handles_next(&drv->surfaces, &iter, NULL))) {
+-		if (surface->ctx == ctx) {
+-			surface->ctx = NULL;
+-			surface->capture_index = -1;
+-		}
+-	}
+-	pthread_mutex_unlock(&drv->mutex);
+-
+ 	if (ctx->video_fd >= 0)
+ 		close(ctx->video_fd);
+ 	if (ctx->media_fd >= 0)
+--- a/src/surface.c
++++ b/src/surface.c
+@@ -239,8 +239,79 @@
+  * back for reordering, wait for the decode itself, then for any pending
+  * format conversion into the backing.
+  */
++/*
++ * A client may sync a surface on one thread while another destroys the
++ * context that decoded it (FFmpeg does at the end of a stream). Waiters are
++ * counted, so that the context outlives them.
++ */
++static pthread_mutex_t waiters_mutex = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t waiters_cond = PTHREAD_COND_INITIALIZER;
++
++static VAStatus surface_wait(struct v4l2r_surface *surface);
++
+ VAStatus v4l2r_surface_ready(struct v4l2r_surface *surface)
+ {
++	struct v4l2r_context *ctx;
++	VAStatus status;
++
++	pthread_mutex_lock(&waiters_mutex);
++	ctx = surface->ctx;
++	if (!ctx) {
++		pthread_mutex_unlock(&waiters_mutex);
++		return VA_STATUS_SUCCESS;
++	}
++	ctx->waiters++;
++	pthread_mutex_unlock(&waiters_mutex);
++
++	status = surface_wait(surface);
++
++	pthread_mutex_lock(&waiters_mutex);
++	ctx->waiters--;
++	pthread_cond_broadcast(&waiters_cond);
++	pthread_mutex_unlock(&waiters_mutex);
++
++	return status;
++}
++
++/* Finish the frames the context still has in flight, then detach its surfaces.
++ * They keep their pictures if those live in a backing of their own. */
++void v4l2r_context_drain(struct v4l2r_context *ctx)
++{
++	struct v4l2r_driver *drv = ctx->drv;
++	struct v4l2r_surface *surface;
++	unsigned int iter = 0;
++
++	do {
++		pthread_mutex_lock(&drv->mutex);
++		surface = v4l2r_handles_next(&drv->surfaces, &iter, NULL);
++		pthread_mutex_unlock(&drv->mutex);
++		/* A decoder that hangs times out once, not for every frame. */
++		if (surface && surface->ctx == ctx &&
++		    v4l2r_surface_ready(surface) != VA_STATUS_SUCCESS)
++			break;
++	} while (surface);
++
++	pthread_mutex_lock(&waiters_mutex);
++	while (ctx->waiters)
++		pthread_cond_wait(&waiters_cond, &waiters_mutex);
++
++	iter = 0;
++	pthread_mutex_lock(&drv->mutex);
++	while ((surface = v4l2r_handles_next(&drv->surfaces, &iter, NULL))) {
++		if (surface->ctx == ctx) {
++			/* whoever destroys the surface now cannot tell the context */
++			if (surface->capture_index >= 0)
++				ctx->captures[surface->capture_index].surface = NULL;
++			surface->ctx = NULL;
++			surface->capture_index = -1;
++		}
++	}
++	pthread_mutex_unlock(&drv->mutex);
++	pthread_mutex_unlock(&waiters_mutex);
++}
++
++static VAStatus surface_wait(struct v4l2r_surface *surface)
++{
+ 	VAStatus status;
+ 
+ 	v4l2r_flush_surface(surface);
+--- a/src/v4l2_request.h
++++ b/src/v4l2_request.h
+@@ -274,6 +274,7 @@
+ 	VAProfile profile;
+ 	const struct v4l2r_codec *codec;
+ 	void *codec_priv;
++	unsigned int waiters;		/* threads in v4l2r_surface_ready() */
+ 
+ 	int video_fd;
+ 	int media_fd;
+@@ -637,6 +638,7 @@
+ /* Make a surface's pixels available for reading: submit a held-back decode,
+  * wait for the decode itself and for any pending format conversion. */
+ VAStatus v4l2r_surface_ready(struct v4l2r_surface *surface);
++void v4l2r_context_drain(struct v4l2r_context *ctx);
+ 
+ /* View of a bound surface's decode CAPTURE buffer itself, even when a
+  * conversion chain makes v4l2r_surface_view() present the converted backing

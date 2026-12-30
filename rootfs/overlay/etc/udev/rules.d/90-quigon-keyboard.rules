@@ -1,0 +1,3 @@
+# The key where Caps Lock used to be (Quick Insert on newer Chromebooks) sends KEY_ASSISTANT, which neither Plasma nor
+# keyd knows. Make it Caps Lock. 0xcf is its scan code: matrix row 6, column 15.
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="cros_ec", ENV{KEYBOARD_KEY_cf}="capslock", RUN{builtin}+="keyboard"

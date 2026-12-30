@@ -1,0 +1,27 @@
+#!/bin/bash
+# hibernate-detach unload|load : take the drivers that cannot survive a power loss off their hardware, and put them back.
+# The PCIe host is only unbound: its remove leaks the INTx irq mapping, so with the module gone the next
+# CPU offline follows a dangling irq_chip pointer and oopses (irq_migrate_all_off_this_cpu).
+D=/sys/bus/platform/drivers/mtk-pcie-gen3 P=112f0000.pcie
+# xhci-mtk: its resume never re-initialises the controller, so after a power loss (or a restored image) it is dead.
+r() { if timeout 15 "$@"; then echo "ok: $*"; else echo "FAILED rc=$?: $*"; fi; }
+X=/sys/bus/platform/drivers/xhci-mtk; HOSTS='11200000.usb 11210000.usb 11220000.usb 11260000.usb 11270000.usb'
+# A program that has the decoder open (Chrome's GPU process, with a video in a tab) keeps mtk_scp loaded. The SCP then comes
+# back without its firmware and the decoder hangs, so end those programs; Chrome starts a new GPU process by itself. The
+# session is frozen by now, SIGKILL still works.
+free_decoder() { local v m n=() i
+  for v in /sys/class/video4linux/video*; do [ "$(cat "$v/name" 2>/dev/null)" = mtk-vcodec-dec ] || continue
+    n+=("/dev/${v##*/}"); for m in "$v"/device/media[0-9]*; do [ -e "$m" ] && n+=("/dev/${m##*/}"); done; done
+  [ ${#n[@]} -gt 0 ] || return 0
+  for i in {1..20}; do fuser -s "${n[@]}" || return 0; [ $i != 1 ] || fuser -v "${n[@]}" 2>&1
+    fuser -s -k -KILL "${n[@]}"; sleep 0.3; done
+  echo "FAILED: the decoder is still in use"; }
+case $1 in
+unload) for h in $HOSTS; do [ ! -e $X/$h ] || r sh -c "echo $h > $X/unbind"; done
+  r modprobe -r mt7921e; [ -e $D/$P ] && r sh -c "echo $P > $D/unbind"
+  free_decoder; r modprobe -r mtk_vcodec_dec_hw; ! grep -q "^mtk_vcodec_dbgfs " /proc/modules || r modprobe -r mtk_vcodec_dbgfs; r modprobe -r mtk_scp ;;
+load) for h in $HOSTS; do [ -e $X/$h ] || r sh -c "echo $h > $X/bind"; done
+  r modprobe mtk_scp
+  r /usr/local/libexec/quigon/vdec-bus-unblock; r modprobe mtk_vcodec_dec_hw; r /usr/local/libexec/quigon/vdec-clock-restore
+  [ -e $D/$P ] || r sh -c "echo $P > $D/bind"; r modprobe mt7921e ;;
+esac

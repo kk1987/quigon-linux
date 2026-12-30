@@ -1,0 +1,13 @@
+[Unit]
+Description=On-screen display for the Fn lock (keyd)
+After=keyd.service
+Requires=keyd.service
+PartOf=keyd.service
+
+[Service]
+ExecStart=/usr/local/libexec/quigon/fnlock-osd
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=keyd.service

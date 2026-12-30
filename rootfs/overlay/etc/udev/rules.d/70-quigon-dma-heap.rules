@@ -1,0 +1,3 @@
+# The VA-API driver (quigon/vaapi) puts decoded frames in buffers from the dma-buf heap, which only root can open by
+# default. Give it to the user at the seat, like /dev/video0.
+SUBSYSTEM=="dma_heap", KERNEL=="system", TAG+="uaccess"

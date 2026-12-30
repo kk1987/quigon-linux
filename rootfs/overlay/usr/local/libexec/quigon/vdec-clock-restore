@@ -1,0 +1,17 @@
+#!/usr/bin/python3 -I
+# Hibernation powers the SoC off, which resets the clock muxes, but the kernel's clock framework keeps its old idea of
+# them and writes nothing back. The video decoder then runs at 26 MHz instead of 624 MHz: 1080p at 23 fps. Put its mux
+# back on univpll_d4 the way clk-mux.c does. Does nothing when the mux is right. Run while the decoder is idle.
+import mmap, os, struct, sys
+TOPCKGEN, CFG, SET, CLR, UPD = 0x10000000, 0x0C0, 0x0C4, 0x0C8, 0x008  # vdec_sel: bits 24-27, update bit 16
+UNIVPLL_D4 = 14
+f = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+m = memoryview(mmap.mmap(f, 0x1000, offset=TOPCKGEN)).cast("I")
+cur = lambda: m[CFG // 4] >> 24 & 15
+if cur() == UNIVPLL_D4: sys.exit(0)
+if cur() != 0: sys.exit(f"vdec_sel is on parent {cur()}, neither the reset value nor univpll_d4: left alone")
+m[CLR // 4] = 15 << 24
+m[SET // 4] = UNIVPLL_D4 << 24
+m[UPD // 4] = 1 << 16
+print("vdec_sel: clk26m -> parent", cur())
+if cur() != UNIVPLL_D4: sys.exit(1)

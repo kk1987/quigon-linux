@@ -1,0 +1,13 @@
+#!/bin/bash
+# Keyboard backlight, next level: off -> 100 -> 50 -> 20 % -> off. keyd runs it (as root) for the backlight key, because
+# Plasma only turns the light on and off with that key. Goes through Plasma when a session is active (shows its OSD).
+led=/sys/class/leds/chromeos::kbd_backlight
+now=$(<$led/brightness); max=$(<$led/max_brightness); next=0
+((now == 0)) && now=$((max + 1))
+for p in 100 50 20; do l=$((max * p / 100)); if ((l < now)); then next=$l; break; fi; done
+s=$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)
+u=$(loginctl show-session "$s" -p User --value 2>/dev/null); c=$(loginctl show-session "$s" -p Class --value 2>/dev/null)
+[[ $c == user && -S /run/user/$u/bus ]] && timeout 2 setpriv --reuid="$u" --regid="$(id -g "$u")" --init-groups \
+  env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$u/bus" busctl --user call org.kde.Solid.PowerManagement \
+  /org/kde/Solid/PowerManagement/Actions/KeyboardBrightnessControl org.kde.Solid.PowerManagement.Actions.KeyboardBrightnessControl \
+  setKeyboardBrightness i "$next" > /dev/null 2>&1 || echo "$next" > $led/brightness

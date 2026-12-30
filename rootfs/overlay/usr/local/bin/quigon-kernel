@@ -1,0 +1,64 @@
+#!/bin/bash
+# quigon-kernel: two kernel slots on the internal disk, no USB stick needed.
+#   stable  KERN-C (6)   what the firmware's default entry starts
+#   test    KERN-D (15)  Ctrl+D on the warning screen starts it once, after "try"; without a try left Ctrl+D is ChromeOS
+# The firmware uses the try up before it starts the kernel, so after a hang: hold power, switch on, touch nothing.
+#   status | try <file.kpart|stable> | cancel | promote (from the test kernel) | rollback (previous kernel back to stable)
+set -euo pipefail
+D=/dev/sda K=/usr/local/share/quigon/devkeys; declare -A P=([stable]=6 [test]=15)
+die() { echo "quigon-kernel: $*" >&2; exit 1; }
+[[ $EUID == 0 ]] || exec sudo "$0" "$@"
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+for s in stable test; do [[ $(lsblk -no PARTLABEL $D${P[$s]} 2>/dev/null) == KERN-[CD] ]] || die "$D${P[$s]} is not a kernel slot"; done
+vb() { futility vbutil_kernel "$@"; }
+version() { local v; v=$(head -c 4M "$1" | LC_ALL=C grep -aoE -m1 'quigon [0-9][-+._a-zA-Z0-9]+' | head -1) || true; echo "${v#quigon }"; }   # the FIT's description, from pack.sh
+running() { grep -oP 'quigon\.slot=\K\w+' /proc/cmdline || echo stable; }
+flag() { cgpt show -i "${P[$1]}" "-$2" $D; }
+get() { # slot|file -> $2: the signed image alone, without what follows it in the partition
+  local src=$1 n; [[ -n ${P[$1]:-} ]] && src=$D${P[$1]}
+  dd if="$src" of="$2" bs=1M count=32 status=none
+  vb --verify "$2" > "$t/info" 2>/dev/null || return 1
+  n=$(($(awk '/^ *Size:/{s=s"+"$2} /Body size:/{s=s"+"$3} END{print "0"s}' "$t/info"))); truncate -s $n "$2"; vb --verify "$2" > /dev/null
+}
+prepare() { # image slot out: root and resume by partition UUID, so that it starts from either slot
+  local r; r=PARTUUID=$(lsblk -no PARTUUID /dev/disk/by-partlabel/ROOT-C)
+  vb --verify "$1" | sed -n '/^Config:/,$p' | sed '1s/^Config://' | tr -s ' \n\t' '\n' | grep -vE '^(root=|resume|quigon\.slot=|$)' | paste -sd' ' > "$t/c"
+  grep -q rootwait "$t/c" || die "no command line in $1"
+  echo "$(cat "$t/c") root=$r resume=$r resume_offset=$(btrfs inspect-internal map-swapfile -r /swap/swapfile) resumewait quigon.slot=$2" > "$t/cmdline"
+  vb --repack "$3" --oldblob "$1" --keyblock $K/kernel.keyblock --signprivate $K/kernel_data_key.vbprivk --config "$t/cmdline" > /dev/null
+  vb --verify "$3" | grep -qF "quigon.slot=$2" || die "repacking failed"
+  truncate -s %4096 "$3"
+}
+put() { # image slot
+  local d=$D${P[$2]}; (($(stat -c %s "$1") <= $(blockdev --getsize64 $d))) || die "$1 does not fit $d"
+  dd if="$1" of=$d bs=1M oflag=direct conv=fsync status=none
+  dd if=$d bs=4096 count=$(($(stat -c %s "$1") / 4096)) iflag=direct status=none | cmp - "$1" || die "$d reads back differently, do not reboot"
+}
+holds() { grep -oP 'quigon\.slot=\K\w+' "$t/info" || true; }   # after get: "test" (from try) or "previous" (from promote)
+modules() { [[ $1 ]] || die "cannot tell the kernel version"; [[ -d /usr/lib/modules/$1/kernel ]] || die "no modules for $1 in /usr/lib/modules: install them first"; }
+arm() { cgpt add -i ${P[test]} -P 9 -T 1 -S 0 $D; }
+disarm() { cgpt add -i ${P[test]} -P 0 -T 0 -S 0 $D; }
+swap() {
+  get stable "$t/a" || die "nothing valid in stable"; get test "$t/b" || die "nothing valid in the test slot"
+  local new; new=$(version "$t/b"); modules "$new"
+  prepare "$t/a" previous "$t/a2"; prepare "$t/b" stable "$t/b2"
+  put "$t/a2" test; arm                 # should power go while stable is being written: Ctrl+D starts the old kernel
+  put "$t/b2" stable; disarm; sync
+  echo "stable is now $new, the test slot keeps $(version "$t/a"). Reboot to use it."
+}
+case ${1:-status} in
+status)
+  for s in stable test; do get $s "$t/$s" && echo "$s: $(version "$t/$s")$([[ $s == test ]] && echo "  [$(holds)]")$([[ $(running) == "$([[ $s == test ]] && holds || echo stable)" ]] && echo '  (running)')" || echo "$s: empty"; done
+  if (($(flag test T) > 0 && $(flag test P) > 0)); then echo "next Ctrl+D: the kernel in the test slot, once"; else echo "next Ctrl+D: ChromeOS"; fi ;;
+try)
+  src=${2:?try <file.kpart|stable>}; [[ $(running) == stable ]] || die "running the test kernel: reboot into stable first"
+  get "$src" "$t/i" || die "$src is not a signed kernel image"; v=$(version "$t/i"); modules "$v"
+  prepare "$t/i" test "$t/o"; disarm; put "$t/o" test; arm; sync
+  echo "$v is in the test slot. Shut down or reboot (don't hibernate), then Ctrl+D on the warning screen." ;;
+cancel) disarm; echo "Ctrl+D is ChromeOS again" ;;
+promote) [[ $(running) == test ]] || die "not running the test kernel: start it with Ctrl+D first"
+  get test "$t/b" && [[ $(holds) == test ]] || die "already promoted: reboot to use it"; swap ;;
+rollback) [[ $(running) != test ]] || die "running the test kernel: just reboot, stable has not changed"
+  get test "$t/b" && [[ $(holds) == previous ]] || die "the second slot does not hold a previous stable kernel"; swap ;;
+*) sed -n '2,7p' "$0"; exit 1 ;;
+esac

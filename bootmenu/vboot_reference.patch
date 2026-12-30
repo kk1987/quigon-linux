@@ -1,0 +1,35 @@
+diff --git a/firmware/lib/cgptlib/cgptlib.c b/firmware/lib/cgptlib/cgptlib.c
+index 5d0b78d..d87ea59 100644
+--- a/firmware/lib/cgptlib/cgptlib.c
++++ b/firmware/lib/cgptlib/cgptlib.c
+@@ -47,6 +47,20 @@ GptEntry *GptNextKernelEntry(GptData *gpt)
+ 	int new_prio = 0;
+ 	uint32_t i;
+ 
++	/*
++	 * quigon-linux: partition 6 (KERN-C) and no other, whatever its
++	 * priority and tries. ChromeOS only uses partitions 2 and 4.
++	 */
++	if (gpt->current_kernel != CGPT_KERNEL_ENTRY_NOT_FOUND ||
++	    header->number_of_entries < 6)
++		return NULL;
++	e = entries + 5;
++	if (!IsBootableEntry(e))
++		return NULL;
++	gpt->current_kernel = 5;
++	gpt->current_priority = GetEntryPriority(e);
++	return e;
++
+ 	/*
+ 	 * If we already found a kernel, continue the scan at the current
+ 	 * kernel's priority, in case there is another kernel with the same
+@@ -125,6 +139,9 @@ int GptUpdateKernelWithEntry(GptData *gpt, GptEntry *e, uint32_t update_type)
+ {
+ 	int modified = 0;
+ 
++	/* quigon-linux: leave the partition table alone */
++	return GPT_SUCCESS;
++
+ 	if (!IsBootableEntry(e))
+ 		return GPT_ERROR_INVALID_UPDATE_TYPE;
+ 

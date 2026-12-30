@@ -1,0 +1,19 @@
+#!/bin/bash
+# Plasma OSD for the Fn lock: follows keyd's layer changes ("+fnlock", "-fnlock") and shows the new state in the active
+# session. Runs as root, because keyd's socket also lets a client rebind keys.
+show() { # icon, text
+  local s u c
+  s=$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)
+  u=$(loginctl show-session "$s" -p User --value 2>/dev/null); c=$(loginctl show-session "$s" -p Class --value 2>/dev/null)
+  [[ $c == user && -S /run/user/$u/bus ]] || return 0
+  timeout 2 setpriv --reuid="$u" --regid="$(id -g "$u")" --init-groups \
+    env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$u/bus" busctl --user call org.kde.plasmashell /org/kde/osdService \
+    org.kde.osdService showText ss "$1" "$2" > /dev/null 2>&1 || true
+}
+exec < <(exec keyd listen)
+while read -r l; do
+  case $l in
+    +fnlock) show input-keyboard-virtual-on "Fn Lock on: F1–F12" ;;
+    -fnlock) show input-keyboard-virtual-off "Fn Lock off: media keys" ;;
+  esac
+done

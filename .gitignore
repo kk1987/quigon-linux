@@ -1,0 +1,6 @@
+*.bin
+*.kpart
+*.img
+*.mbox
+*.dtb
+__pycache__/

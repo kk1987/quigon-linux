@@ -1,0 +1,4 @@
+#!/bin/sh
+# After every sleep: the kernel leaves the video decoder cut off from memory, see vdec-bus-unblock
+# /run/quigon-no-vdec-bus turns this off, for tests (decode-test.sh nohook)
+[ "$1" != post ] || [ -e /run/quigon-no-vdec-bus ] || /usr/local/libexec/quigon/vdec-bus-unblock 2>&1 | logger -t quigon-vdec-bus
